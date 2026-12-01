@@ -1,161 +1,353 @@
-# Network Motifs in an Email Network: Benchmark Implementation
+# Finding Network Motifs in an Email Network
 
-CS1005 Discrete Structures, Fall 2026. Reference solution for the course project (instructor use).
+**CS1005 – Discrete Structures – Fall 2026**  
+**Section B**
 
-## What this does
+This project analyzes connected three-node directed communication patterns in the SNAP Email-Eu-core network. It selects two departments from the top 20 departments by internal directed-edge count, counts their 13 connected triad classes, generates degree-preserving randomized networks using directed double-edge swaps, and computes motif Z-scores.
 
-Finds **network motifs**, the 3-node directed patterns (triads) that appear in a network far more or less often than chance predicts. It uses the SNAP `email-Eu-core` network and compares two departments' motif profiles.
+> **Important provenance note:** The uploaded starting archive explicitly labelled its original `motifs.py` as a **“BENCHMARK / REFERENCE IMPLEMENTATION (instructor use)”** and its README as a reference solution. This revision preserves and refactors valid algorithms from that archive; it does not erase that provenance or establish that reuse is permitted by the course. Review `PROVENANCE.md` and confirm the instructor's rules before submitting. Do not claim inherited code as independently authored.
 
-For each department's internal email subgraph the pipeline:
+## Group information
 
-1. Counts the 13 connected triad classes in the real graph.
-2. Builds random graphs with the **same in- and out-degree for every node** (double-edge swaps) and counts the same 13 classes in each.
-3. Computes `Z = (N_real - mean) / std` per class (population std; `Z = 0` if `std = 0`).
-4. Flags class k as a **motif** if `Z > 2` and an **anti-motif** if `Z < -2`.
-
-## Files
-
-| File | Purpose |
+| Member | Roll number |
 |---|---|
-| `motifs.py` | Complete implementation (T1-T7) |
-| `requirements.txt` | Python dependencies (`pip install -r requirements.txt`) |
-| `email-Eu-core.txt.gz` | SNAP edge list (downloaded automatically if missing) |
-| `email-Eu-core-department-labels.txt.gz` | SNAP node-to-department labels (downloaded automatically if missing) |
-| `zscores.png` | Output chart (T7), created on each run |
+| Muhammad Yahya Kamran | 25K-0874 |
+| Muhammad Abdullah | 25I-0014 |
 
-## Setup
+**Section:** B  
+**Number of group members:** 2
 
-Requirements:
+## Group-specific parameters
 
-- Python 3.9 or later
-- `matplotlib` (chart)
-- `networkx` (optional, only for the T4 cross-check; skip with `--no-verify`)
+The project calculates the group parameter from the last four digits of both roll numbers:
 
-Both packages are listed in `requirements.txt`.
+\[
+R = 874 + 14 = 888
+\]
 
-1. Put `motifs.py` and `requirements.txt` in one folder and open a terminal there.
-2. Create and activate a virtual environment (recommended).
+All derived values are calculated in `config.py`, rather than typed separately into the analysis code.
 
-   Linux / macOS:
-   ```
-   python3 -m venv .venv
-   source .venv/bin/activate
-   ```
-   Windows (PowerShell):
-   ```
-   python -m venv .venv
-   .venv\Scripts\Activate.ps1
-   ```
-3. Install the dependencies:
-   ```
-   pip install -r requirements.txt
-   ```
-   On Arch Linux, or any system where pip refuses to install into the system Python, use the virtual environment above.
-4. Get the data. The script downloads both SNAP files on first run. If your network blocks that, download them by hand from the SNAP `email-Eu-core` page and place them next to `motifs.py` with these exact names:
-   - `email-Eu-core.txt.gz`
-   - `email-Eu-core-department-labels.txt.gz`
-5. Run it (see below). The first full run creates `zscores.png` in the same folder.
+| Parameter | Calculation | Value |
+|---|---|---:|
+| Group parameter | `874 + 14` | **888** |
+| Department-pair index | `R mod 190` | **128** |
+| Top-20 positions | pair at index 128 in lexicographic `(i, j)` pairs | **(8, 13)** |
+| Department A | `top20[8]` | determined from dataset at runtime |
+| Department B | `top20[13]` | determined from dataset at runtime |
+| Randomized networks | `20 + (R mod 31)` | **40 per department** |
+| Swap attempts per network | `(5 + (R mod 6)) × original department edge count` | **5 × edges** |
+| Random seed | `R` | **888** |
 
-## Running
+The positions `8` and `13` are zero-based indices into the sorted top-20 department list. They are **not** department IDs. The actual IDs are looked up dynamically from the dataset; the code never assumes that the selected IDs are `8` and `13`.
 
-```
-python motifs.py --digits 1234 4567 0890     # last-4-digit blocks of each roll number
-python motifs.py --R 6691                    # or give R directly
-python motifs.py --R 6691 --no-verify        # skip the networkx cross-check
-```
+`config.py` includes assertions for the group size and all derived parameter values. `main.py` prints them before starting the dataset analysis.
 
-For a quick smoke test (not for real results):
+## Dataset
 
-```
-python motifs.py --R 6691 --networks 3 --attempts-factor 1
+Use the official SNAP **Email-Eu-core** static directed network:
+
+- Dataset page: <https://snap.stanford.edu/data/email-Eu-core.html>
+- Edge list: `email-Eu-core.txt.gz`
+- Node-to-department labels: `email-Eu-core-department-labels.txt.gz`
+
+The official dataset page describes 1,005 nodes, 25,571 directed edges, and 42 departments. Those are source-level dataset statistics, not a substitute for the cleaned counts printed by this program. The edge list represents a directed edge `u -> v` when person `u` sent at least one email to person `v`. Department labels in the supplied file are numeric IDs; it does not contain human-readable department names.
+
+**The dataset files are intentionally not included in this ZIP.** On the first normal run, the program downloads both files into `data/`. Alternatively, download them from the SNAP page and place the two `.txt.gz` files in `data/` with their exact names. To disable automatic downloading, use `--no-download`.
+
+## Installation
+
+Python 3.9 or later is recommended.
+
+```bash
+python -m venv .venv
 ```
 
-## Parameters (from R)
+Activate it:
 
-R is the sum of the last 4 digits of each group member's roll number.
+```bash
+# Linux / macOS
+source .venv/bin/activate
 
-| Quantity | Formula |
+# Windows PowerShell
+.venv\Scripts\Activate.ps1
+```
+
+Install the plotting dependency:
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+The graph loading, triad classification, census, randomization, and Z-score calculations use the Python standard library. Matplotlib is used to generate the chart. NetworkX is not used by the project algorithms.
+
+## Run the project
+
+From the project root:
+
+```bash
+python main.py
+```
+
+Optional paths:
+
+```bash
+python main.py --data-dir ./data --output-dir ./outputs
+```
+
+To require the dataset to already be present:
+
+```bash
+python main.py --no-download
+```
+
+The full production run uses exactly 40 randomized networks per selected department and five swap attempts per original department edge. There are no command-line overrides for the assignment's group parameters.
+
+## Project structure
+
+```text
+discrete_project_2026/
+├── README.md
+├── PROVENANCE.md
+├── COMPLIANCE_AUDIT.md
+├── .gitignore
+├── requirements.txt
+├── config.py
+├── motifs.py
+├── main.py
+├── data/
+│   └── .gitkeep                 # dataset files are not packaged
+├── outputs/
+│   └── .gitkeep                 # generated results appear after execution
+└── tests/
+    ├── test_config.py
+    ├── test_motifs.py
+    ├── test_pipeline.py
+    └── test_reporting.py
+```
+
+## Implementation overview (T1–T8)
+
+### T1 — Dataset loading and preprocessing
+
+`motifs.load_graph()` reads the gzip-compressed SNAP edge list and department labels. It preserves edge direction, discards self-loops, removes duplicate directed edges, and records how many records were removed. `top20_departments()` counts only edges whose endpoints have the same department label. Departments are sorted by descending internal edge count, with smaller department ID used as the tie-breaker.
+
+The program prints the top-20 ranking and selects the actual department IDs at positions `top20[8]` and `top20[13]`.
+
+### T2 — Induced department subgraphs
+
+`induced_subgraph()` retains every labelled member of the selected department, including members with no internal edges, and includes only directed edges whose source and target both belong to that department. Assertions in `run_department()` check that no external endpoint is included. Direction is never converted to an undirected edge in the stored graph; the undirected neighbour relation is used only to discover connected candidate triples.
+
+### T3 — Directed triad classification
+
+For three distinct nodes, there are six possible directed arcs. The implementation uses the assignment's bit order:
+
+| Bit | Directed edge |
+|---:|---|
+| 0 | `0 -> 1` |
+| 1 | `0 -> 2` |
+| 2 | `1 -> 0` |
+| 3 | `1 -> 2` |
+| 4 | `2 -> 0` |
+| 5 | `2 -> 1` |
+
+It builds the six-bit integer for each of the six node permutations, takes the minimum as the canonical code, and maps that code to the assignment's class number:
+
+| Class | Canonical code |
+|---:|---:|
+| 1 | 3 |
+| 2 | 6 |
+| 3 | 7 |
+| 4 | 10 |
+| 5 | 11 |
+| 6 | 15 |
+| 7 | 21 |
+| 8 | 23 |
+| 9 | 25 |
+| 10 | 27 |
+| 11 | 30 |
+| 12 | 31 |
+| 13 | 63 |
+
+A disconnected three-node configuration returns `None`; only connected triads are counted in T4.
+
+**Manually worked example (Class 1):** Consider three nodes labelled `0, 1, 2` with arcs `0 -> 1` and `0 -> 2` only. Under the required bit order, bit 0 and bit 1 are set, giving:
+
+\[
+code = 2^0 + 2^1 = 1 + 2 = 3
+\]
+
+The minimum code over all six permutations is also 3, so the triad is **Class 1**.
+
+### T4 — Connected triad census
+
+`triad_census()` does not enumerate every combination of three nodes. It builds in- and out-neighbour sets, treats their union as the underlying undirected neighbour set, and for each node enumerates pairs of distinct neighbours. Each resulting three-node set is normalized and inserted into a set, so a connected triple discovered from multiple centres is counted exactly once. Each unique triple is classified by the project's own `triad_class()` implementation and tallied in a 13-element vector, including zero counts.
+
+### T5 — Degree-preserving directed randomization
+
+`randomize()` performs the assignment's directed double-edge swap. For two distinct current edges `(a,b)` and `(c,d)`, it proposes `(a,d)` and `(c,b)`. It rejects the attempt when either new edge would be a self-loop or either proposed edge already exists. Rejected attempts still consume one iteration.
+
+The graph is copied from the original department edge set for every randomized network. A single `random.Random(888)` stream is advanced across the 40 A networks and then the 40 B networks, which makes the entire run reproducible. The initial edge list is sorted before sampling so the seeded run does not depend on Python's hash-based set iteration order. Assertions verify graph simplicity, edge count, and every node's in- and out-degree, including department members with zero internal degree.
+
+Why the degree sequence is preserved: `a` loses one outgoing edge and gains one; `c` loses one outgoing edge and gains one. `b` loses one incoming edge and gains one; `d` loses one incoming edge and gains one. No other node's degree changes.
+
+### T6 — Motif Z-scores
+
+For each of the 13 classes, the program computes the mean and **population** standard deviation over the 40 randomized census values:
+
+\[
+Z = \frac{N(G)-\mu}{\sigma}
+\]
+
+If the population standard deviation is zero, the project reports `Z = 0`. Classification uses the strict assignment thresholds:
+
+- Motif: `Z > 2`
+- Anti-motif: `Z < -2`
+- Neither: `-2 <= Z <= 2`
+
+Separate result rows are written for Department A and Department B.
+
+### T7 — Visualization
+
+After the full run, Matplotlib writes `outputs/zscores.png`. The chart has two bars per triad class, one for each selected department, dashed horizontal reference lines at `Z = +2` and `Z = -2`, axis labels, a legend, and a title containing `R=888` and both actual department IDs.
+
+### T8 — Communication-pattern comparison
+
+The generated README section compares the actual computed motif and anti-motif class sets for the two departments. Class 8 (canonical code 23) is a reciprocal-centre pattern: one participant exchanges messages in both directions with each of two other participants, while the outer pair has no tie. Class 13 (canonical code 63) is a fully reciprocal triad where all three pairs exchange messages in both directions.
+
+The interpretation is relative to the degree-preserving null model. A motif indicates overrepresentation beyond the observed degree sequence; it is not evidence by itself of a person's role, relationship, message content, or a causal explanation. The generated analysis uses actual computed Z-scores and avoids guessing results when the dataset has not been run.
+
+## Automated tests
+
+Run the tests using only the Python standard library:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+The tests cover group parameter derivation, canonical codes, all 13 triad classes and permutations, disconnected triads, exactly-once connected-triple counting, the neighbour-pair census against a small brute-force test oracle, directed swap validity, deterministic seeding, in/out-degree preservation, dataset parsing on a temporary fixture, population standard deviation, Z-score calculation, zero-standard-deviation handling, and classification thresholds. A full-pipeline integration test uses a temporary synthetic 20-department dataset to verify dynamic selection, exactly 40 random networks per selected department, five swap attempts per original edge, CSV generation, parameter logging, and PNG chart generation. This synthetic fixture is strictly a test; it is not used as assignment data or reported as project results.
+
+The brute-force triple enumeration is used only as a test oracle on tiny synthetic graphs; the production `triad_census()` uses the required neighbour-pair procedure. Tests can be run with either `python -m unittest discover -s tests -v` or `python -m pytest -q` (pytest is not required by the project).
+
+## Generated files
+
+A successful full run writes:
+
+| File | Contents |
 |---|---|
-| Department pair | pair number `R mod 190` in the lexicographic list of pairs `(i, j)`, `0 <= i < j <= 19`, of the top-20 departments |
-| Random networks | `20 + (R mod 31)` |
-| Swap attempts per network | `(5 + (R mod 6)) x number_of_edges` |
-| Random seed | `R` |
+| `outputs/triad_counts.csv` | Real triad counts for both selected departments |
+| `outputs/zscores.csv` | Original count, randomized mean, population SD, Z-score, and classification for each department/class |
+| `outputs/department_parameters.txt` | R, derived parameters, actual selected department IDs, node/edge counts, and preprocessing totals |
+| `outputs/zscores.png` | Grouped Z-score chart using the computed results |
 
-Worked example (R = 6691): pair number 41 = (2, 7), 46 random networks, 6 x edges swap attempts, seed 6691.
+The same run updates the generated-results section below in this README with the selected department IDs, actual tables, chart link, and computed communication comparison.
 
-The top-20 departments are ranked by number of internal edges (descending, ties broken by smaller department ID).
+## Computed results for the current source ZIP
 
-## Method
+The dataset was intentionally excluded from this code-only ZIP, and the runtime used to prepare it did not have access to the SNAP data files. Therefore no actual department IDs, department counts, triad counts, Z-scores, or final chart are asserted here. Run `python main.py` after downloading or providing the official dataset to populate this section and the `outputs/` files.
 
-**Cleaning (T1).** Self-loops and duplicate directed edges are removed. Raw 25,571 lines become 24,929 edges.
+<!-- BEGIN GENERATED RESULTS -->
 
-**Induced subgraph (T2).** Keep only edges whose two endpoints are both in the department.
+## Computed results for this dataset run
 
-**Triad class (T3).** The six possible directed edges among three nodes are encoded as a 6-bit number:
+These values are populated by `python main.py` from the official SNAP files. Department labels in the source are numeric department IDs; the dataset does not provide human-readable department names.
 
-| bit | 0 | 1 | 2 | 3 | 4 | 5 |
+- Raw directed edge records: **25571**
+- Removed self-loops: **642**
+- Removed duplicate directed edges: **0**
+- Clean directed edges: **24929**
+- Labelled nodes: **1005**
+- Top-20 department IDs and internal-edge counts: `14:1506, 4:1167, 7:679, 21:601, 1:502, 10:472, 17:441, 0:426, 15:357, 11:339, 19:306, 13:279, 16:236, 36:208, 5:147, 9:146, 8:134, 22:118, 37:99, 20:70`
+- Department A: **15** (top20[8]), **55** nodes, **357** internal edges
+- Department B: **36** (top20[13]), **22** nodes, **208** internal edges
+
+### Real triad census
+
+| Class | Department A (ID 15) | Department B (ID 36) |
+|---|---|---|
+| 1 | 232 | 42 |
+| 2 | 176 | 10 |
+| 3 | 602 | 199 |
+| 4 | 200 | 0 |
+| 5 | 45 | 8 |
+| 6 | 52 | 34 |
+| 7 | 434 | 39 |
+| 8 | 485 | 140 |
+| 9 | 1 | 0 |
+| 10 | 73 | 14 |
+| 11 | 52 | 4 |
+| 12 | 242 | 133 |
+| 13 | 145 | 187 |
+
+### Z-score tables
+
+| Department | Class | Original | Random mean | Population SD | Z-score | Classification |
 |---|---|---|---|---|---|---|
-| edge | 0->1 | 0->2 | 1->0 | 1->2 | 2->0 | 2->1 |
+| A (ID 15) | 1 | 232 | 392.250000 | 28.438310 | -5.635004 | Anti-motif |
+| A (ID 15) | 2 | 176 | 534.500000 | 56.666569 | -6.326482 | Anti-motif |
+| A (ID 15) | 3 | 602 | 628.525000 | 19.512800 | -1.359364 | Neither |
+| A (ID 15) | 4 | 200 | 341.400000 | 29.767264 | -4.750185 | Anti-motif |
+| A (ID 15) | 5 | 45 | 131.725000 | 22.302452 | -3.888586 | Anti-motif |
+| A (ID 15) | 6 | 52 | 83.425000 | 9.200238 | -3.415673 | Anti-motif |
+| A (ID 15) | 7 | 434 | 472.125000 | 27.856047 | -1.368644 | Neither |
+| A (ID 15) | 8 | 485 | 213.700000 | 30.771090 | 8.816717 | Motif |
+| A (ID 15) | 9 | 1 | 29.725000 | 6.741615 | -4.260848 | Anti-motif |
+| A (ID 15) | 10 | 73 | 157.950000 | 15.814471 | -5.371662 | Anti-motif |
+| A (ID 15) | 11 | 52 | 90.675000 | 11.316774 | -3.417493 | Anti-motif |
+| A (ID 15) | 12 | 242 | 235.975000 | 15.470112 | 0.389461 | Neither |
+| A (ID 15) | 13 | 145 | 86.125000 | 12.383835 | 4.754181 | Motif |
+| B (ID 36) | 1 | 42 | 57.850000 | 4.384917 | -3.614663 | Anti-motif |
+| B (ID 36) | 2 | 10 | 40.350000 | 7.346938 | -4.130973 | Anti-motif |
+| B (ID 36) | 3 | 199 | 188.275000 | 6.844660 | 1.566915 | Neither |
+| B (ID 36) | 4 | 0 | 7.900000 | 2.973214 | -2.657058 | Anti-motif |
+| B (ID 36) | 5 | 8 | 19.075000 | 5.312191 | -2.084827 | Anti-motif |
+| B (ID 36) | 6 | 34 | 53.575000 | 5.928269 | -3.301976 | Anti-motif |
+| B (ID 36) | 7 | 39 | 45.450000 | 6.468964 | -0.997068 | Neither |
+| B (ID 36) | 8 | 140 | 63.050000 | 13.053639 | 5.894908 | Motif |
+| B (ID 36) | 9 | 0 | 6.500000 | 3.049590 | -2.131434 | Anti-motif |
+| B (ID 36) | 10 | 14 | 49.400000 | 8.377947 | -4.225379 | Anti-motif |
+| B (ID 36) | 11 | 4 | 14.350000 | 3.745330 | -2.763441 | Anti-motif |
+| B (ID 36) | 12 | 133 | 179.350000 | 10.713426 | -4.326347 | Anti-motif |
+| B (ID 36) | 13 | 187 | 148.050000 | 8.291411 | 4.697632 | Motif |
 
-There are 64 labelled configurations. Trying all 6 orderings of the nodes and taking the minimum code gives a canonical code, which reduces the 64 to 16 isomorphism classes. Thirteen of these are connected and map to classes 1-13:
+### Communication-pattern comparison
 
-`{3:1, 6:2, 7:3, 10:4, 11:5, 15:6, 21:7, 23:8, 25:9, 27:10, 30:11, 31:12, 63:13}`
+Both departments have 2 motif classes; Department A has the larger combined Z-score excess above the +2 threshold (9.571 vs 6.593).
 
-Hand example: edges 0->1 and 0->2 only give code `1 + 2 = 3`, which is already the minimum over orderings, so it is class 1.
+- Department A (ID 15): motif classes 8, 13; anti-motif classes 1, 2, 4, 5, 6, 9, 10, 11; highest overall Z-score is class 8 (Z=8.816717).
+- Department B (ID 36): motif classes 8, 13; anti-motif classes 1, 2, 4, 5, 6, 9, 10, 11, 12; highest overall Z-score is class 8 (Z=5.894908).
 
-**Census (T4).** There is no loop over all node triples. For each node `v`, every pair `{a, b}` of its neighbours (in or out) is added to a set as the sorted triple `(v, a, b)`. The set removes duplicates. Every triple in it is connected by construction. Each triple is then classified and tallied into 13 counts. On the full 24,929-edge graph this takes about 5 seconds.
+Reciprocal communication patterns:
+- Class 8 (canonical code 23; a reciprocal centre connected mutually to two non-connected outer nodes): Department A is Motif (Z=8.816717); Department B is Motif (Z=5.894908).
+- Class 13 (canonical code 63; all three node pairs communicate in both directions): Department A is Motif (Z=4.754181); Department B is Motif (Z=4.697632).
 
-**Randomization (T5).** One attempt picks two edges `(a, b)` and `(c, d)` from the current edge list and replaces them with `(a, d)` and `(c, b)`. The attempt is rejected, leaving the graph unchanged, if `a = d`, `c = b`, `(a, d)` is already an edge, or `(c, b)` is already an edge. Rejected attempts still count. Every random graph starts from the original graph, and one generator is seeded once with R.
+Interpretation: a positive Z-score above +2 means the directed triad appears more often than in the degree-preserving randomized baseline; a Z-score below -2 means it appears less often. Because each randomized network preserves every node's in-degree and out-degree, differences indicate a triad arrangement beyond what those degree totals alone explain. The directed classes also distinguish sender-to-receiver orientation. These are structural observations only: they do not reveal message content, intent, social roles, or causation.
 
-Why degrees stay fixed: node `a` loses `a->b` and gains `a->d`, and node `c` loses `c->d` and gains `c->b`, so the out-degrees of `a` and `c` are unchanged. Node `b` loses an in-edge from `a` and gains one from `c`, and node `d` loses one from `c` and gains one from `a`, so the in-degrees of `b` and `d` are unchanged. The code asserts this for all nodes, plus that the graph stays simple (no self-loops, no duplicates, same edge count).
+### Chart
 
-This matters because the Z-score then measures structure beyond degree. Hubs alone cannot create a motif.
+![Computed department Z-scores](outputs/zscores.png)
 
-**Z-scores (T6).** Population standard deviation (`statistics.pstdev`). If the standard deviation is 0, then `Z = 0`.
+The chart and tables are reproducible outputs from the exact run recorded in `outputs/department_parameters.txt`.
 
-**Chart (T7).** Grouped bar chart: x axis is class 1-13, two bars per class (department A and B), dashed lines at +2 and -2, R in the title.
+<!-- END GENERATED RESULTS -->
 
-## Checking the implementation
+## Contributions
 
-- **Deterministic and exact:** the cleaned edge count, the top-20 list, all parameters, and the 13 real counts for each department. A student's real counts should match these exactly.
-- **Not exactly reproducible:** the random counts and Z-scores depend on the random stream, so two correct implementations can differ in exact values even with the same seed. Compare signs and the motif or anti-motif flags, not exact numbers.
-- **Cross-check:** `nx.triadic_census` can verify the real counts. Its class order differs from this assignment's, so classes must be mapped by structure. `motifs.py` does this mapping.
+The supplied ZIP does not contain reliable evidence of each member's individual work allocation. Before submission, both members should replace the entries below with truthful descriptions of work they actually completed and can explain.
 
-Checks run during development (not part of the repository):
+| Member | Actual contribution (complete before submission) |
+|---|---|
+| Muhammad Yahya Kamran (25K-0874) | To be completed and confirmed by the member. |
+| Muhammad Abdullah (25I-0014) | To be completed and confirmed by the member. |
 
-- 64 labelled configurations give 16 orbits, of which 13 are connected, matching the handout table.
-- Census equals a brute-force count over all node triples on small random graphs.
-- Census equals `nx.triadic_census` on random graphs and on the full SNAP graph.
-- Randomizer preserves degrees, is reproducible for a fixed seed, and changes the graph.
-- The R = 6691 worked example reproduces the handout's parameters.
+## Submission checklist
 
-## Results (R = 6691)
+The code ZIP does not complete external submission tasks. Before submitting, the group must still:
 
-Parameters: pair 41 = (2, 7), so Department A = 7 (51 nodes, 679 edges) and Department B = 0 (49 nodes, 426 edges). 46 random networks, 6 x edges swap attempts per network, seed 6691. Python 3.13.
+1. Run the full analysis with the official dataset and inspect the generated results.
+2. Confirm the course's rules for the inherited benchmark/reference code and disclose provenance as required.
+3. Complete the contributions table honestly.
+4. Record the 4–8 minute unlisted YouTube presentation, with both members participating and appearing on webcam as required.
+5. Prepare the correctly named ZIP and ensure its contents match the GitHub commit being submitted.
+6. Push the project to GitHub, submit the repository link, and provide the final commit hash in the required private comments.
 
-| Class | Count A (dept 7) | Count B (dept 0) | Z (A) | Z (B) |
-|---|---|---|---|---|
-| 1 | 620 | 165 | -5.90 | -8.29 |
-| 2 | 105 | 85 | -8.06 | -9.22 |
-| 3 | 1525 | 741 | 1.87 | -1.06 |
-| 4 | 46 | 77 | -6.11 | -7.02 |
-| 5 | 96 | 21 | -5.43 | -5.39 |
-| 6 | 452 | 69 | -3.94 | -7.29 |
-| 7 | 249 | 209 | -3.51 | -6.89 |
-| 8 | 689 | 806 | **8.89** | **10.49** |
-| 9 | 0 | 1 | -3.68 | -4.40 |
-| 10 | 108 | 26 | -7.57 | -8.92 |
-| 11 | 110 | 19 | -0.87 | -5.55 |
-| 12 | 890 | 244 | -3.06 | -7.45 |
-| 13 | 809 | 342 | **8.29** | **13.64** |
-
-Bold marks motifs (Z > 2). Every other class with Z < -2 is an anti-motif. The real counts are exact and match `nx.triadic_census`. The Z-scores depend on the random stream, so another correct implementation will give slightly different values with the same signs and flags.
-
-![Z-scores](zscores.png)
-
-**T8: how do the two departments communicate differently?** Both departments have the same overall shape: classes 8 and 13 are strong motifs and almost everything else is an anti-motif. Class 13 is the fully reciprocal triangle, where all three people write to each other. Class 8 is a person who exchanges mail both ways with two others who do not write to each other. So in both departments email is reciprocal and clustered far beyond what the degrees alone would produce, and one-way patterns such as chains, fan-outs and fan-ins are suppressed. The difference is in degree. Department 0 is more strongly reciprocal: its class 13 Z-score is 13.64 against 8.29, its class 8 Z-score is higher, and it rejects one-way and mixed patterns more strongly (for example classes 6, 7, 11 and 12). Department 7 is much denser, with 679 internal edges among 51 people and about 2.4 times as many full triangles (809 against 342), but its structure is closer to what its degrees would give: classes 3 and 11 are not significant, and classes 6, 7 and 12 are only mildly anti-motifs. In short, department 7 has more email, department 0 has more strictly reciprocal email.
-
-## Notes
-
-- The core tasks use only the Python standard library. `networkx` is used only to cross-check T4 and is never used for the census or the randomization.
-- Do not copy this file as a submission. It is the instructor benchmark.
+No presentation link, Git commit hash, push, or submission is created by this package.

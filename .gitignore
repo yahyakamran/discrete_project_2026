@@ -1,4 +1,5 @@
 *.gz
+*.part
 __pycache__/
 .venv/
-*.part
+.pytest_cache/

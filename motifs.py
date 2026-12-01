@@ -1,432 +1,394 @@
-"""
-CS1005 Discrete Structures - Fall 2026 - Course Project
-Finding Network Motifs in an Email Network (SNAP email-Eu-core)
+"""Graph algorithms for the CS1005 email-network motif project.
 
-BENCHMARK / REFERENCE IMPLEMENTATION (instructor use)
+The core implementations use only the Python standard library.  Matplotlib is
+used by the reporting layer for the chart.  No NetworkX motif, census, or graph
+randomization routine is used here.
 
-Usage:
-    python motifs.py --digits 1234 4567 0890        # last-4-digit blocks of each roll number
-    python motifs.py --R 6691                       # or give R directly
-    python motifs.py --R 6691 --networks 5 --attempts-factor 1   # quick smoke test
-
-Data files (downloaded automatically if missing):
-    email-Eu-core.txt.gz
-    email-Eu-core-department-labels.txt.gz
-
-Only the standard library (+ matplotlib for the chart) is used for the core tasks.
-networkx is imported ONLY inside verify_with_networkx(), as a cross-check of T4.
+Provenance: the uploaded starting archive explicitly labelled its original
+implementation as a benchmark/reference implementation for instructor use.
+This revision preserves and refactors valid algorithms from that archive.  See
+PROVENANCE.md and README.md; do not misrepresent inherited code as independently
+written or assume that its use is authorized by the course.
 """
 
-import argparse
 import gzip
 import itertools
 import os
 import random
-import statistics
 import shutil
 import ssl
-import sys
+import statistics
 import tempfile
 import urllib.error
 import urllib.request
 from collections import defaultdict
+from pathlib import Path
 
 EDGES_URL = "https://snap.stanford.edu/data/email-Eu-core.txt.gz"
-DEPTS_URL = "https://snap.stanford.edu/data/email-Eu-core-department-labels.txt.gz"
-# Data files and the default chart live next to this script, so the program behaves the
-# same on Windows, macOS and Linux no matter which folder it is launched from.
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-EDGES_FILE = os.path.join(BASE_DIR, "email-Eu-core.txt.gz")
-DEPTS_FILE = os.path.join(BASE_DIR, "email-Eu-core-department-labels.txt.gz")
+DEPARTMENTS_URL = "https://snap.stanford.edu/data/email-Eu-core-department-labels.txt.gz"
 
-# ---------------------------------------------------------------------------
-# Triad classes (Section 2 of the handout)
-# ---------------------------------------------------------------------------
-# Bit k of the code is 1 when the k-th edge below is present.
-#   bit:   0     1     2     3     4     5
-#   edge: 0->1  0->2  1->0  1->2  2->0  2->1
-EDGE_BIT = {(0, 1): 0, (0, 2): 1, (1, 0): 2, (1, 2): 3, (2, 0): 4, (2, 1): 5}
-
-CONNECTED_CODES = [3, 6, 7, 10, 11, 15, 21, 23, 25, 27, 30, 31, 63]
-CODE_TO_CLASS = {code: k + 1 for k, code in enumerate(CONNECTED_CODES)}
-
-PERMS = list(itertools.permutations(range(3)))  # the 6 orderings
+# The six directed positions required by the assignment.
+EDGE_BIT = {
+    (0, 1): 0,
+    (0, 2): 1,
+    (1, 0): 2,
+    (1, 2): 3,
+    (2, 0): 4,
+    (2, 1): 5,
+}
+CONNECTED_CANONICAL_CODES = (3, 6, 7, 10, 11, 15, 21, 23, 25, 27, 30, 31, 63)
+CODE_TO_CLASS = {code: class_number for class_number, code in enumerate(CONNECTED_CANONICAL_CODES, 1)}
+NODE_PERMUTATIONS = tuple(itertools.permutations(range(3)))
 
 
-def code_of_ordering(present, order):
-    """6-bit code of the triad when the nodes are listed in `order`.
+def _ssl_context():
+    """Build a TLS context, using certifi when it happens to be installed."""
+    try:
+        import certifi  # optional dependency
+    except ImportError:
+        return ssl.create_default_context()
+    return ssl.create_default_context(cafile=certifi.where())
 
-    present : set of directed pairs (i, j) over positions {0,1,2}
-              describing which edges exist among the three nodes,
-              indexed by the *original* position.
-    order   : a permutation; position p of the new ordering holds original node order[p].
+
+def download_if_missing(url, destination):
+    """Atomically download a compressed dataset file if it is absent."""
+    destination = Path(destination)
+    if destination.exists():
+        return destination
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    print("Downloading {} ...".format(url))
+    file_descriptor, temporary_name = tempfile.mkstemp(
+        prefix=destination.name + ".", suffix=".part", dir=str(destination.parent)
+    )
+    try:
+        with os.fdopen(file_descriptor, "wb") as output_file:
+            with urllib.request.urlopen(url, context=_ssl_context(), timeout=90) as response:
+                shutil.copyfileobj(response, output_file)
+        os.replace(temporary_name, str(destination))
+    except (urllib.error.URLError, OSError, ssl.SSLError) as exc:
+        try:
+            os.remove(temporary_name)
+        except FileNotFoundError:
+            pass
+        raise RuntimeError(
+            "Could not download {} ({}). Download it manually from the SNAP "
+            "email-Eu-core page and save it as {}.".format(url, exc, destination)
+        ) from exc
+    return destination
+
+
+def ensure_dataset_files(data_dir, download=True):
+    """Return paths to both SNAP files, downloading them when allowed."""
+    data_dir = Path(data_dir)
+    edges_path = data_dir / "email-Eu-core.txt.gz"
+    departments_path = data_dir / "email-Eu-core-department-labels.txt.gz"
+    missing = [path for path in (edges_path, departments_path) if not path.exists()]
+    if missing and not download:
+        names = ", ".join(path.name for path in missing)
+        raise FileNotFoundError(
+            "Missing dataset file(s): {}. Place the official SNAP files in {}.".format(
+                names, data_dir
+            )
+        )
+    if download:
+        download_if_missing(EDGES_URL, edges_path)
+        download_if_missing(DEPARTMENTS_URL, departments_path)
+    return edges_path, departments_path
+
+
+def load_graph(edges_path, departments_path):
+    """Load directed SNAP edges and labels, dropping self-loops and duplicates.
+
+    Returns (clean_edges, department_by_node, raw_edge_records, removed_loops,
+    removed_duplicate_edges).
     """
+    raw_records = 0
+    self_loops = 0
+    duplicate_edges = 0
+    edge_set = set()
+
+    with gzip.open(str(edges_path), "rt", encoding="utf-8") as input_file:
+        for line_number, line in enumerate(input_file, 1):
+            fields = line.split()
+            if not fields:
+                continue
+            if len(fields) != 2:
+                raise ValueError(
+                    "Invalid edge record at {}:{}: {!r}".format(edges_path, line_number, line.rstrip())
+                )
+            source, target = map(int, fields)
+            raw_records += 1
+            if source == target:
+                self_loops += 1
+                continue
+            edge = (source, target)
+            if edge in edge_set:
+                duplicate_edges += 1
+                continue
+            edge_set.add(edge)
+
+    department_by_node = {}
+    with gzip.open(str(departments_path), "rt", encoding="utf-8") as input_file:
+        for line_number, line in enumerate(input_file, 1):
+            fields = line.split()
+            if not fields:
+                continue
+            if len(fields) != 2:
+                raise ValueError(
+                    "Invalid department record at {}:{}: {!r}".format(
+                        departments_path, line_number, line.rstrip()
+                    )
+                )
+            node, department = map(int, fields)
+            if node in department_by_node and department_by_node[node] != department:
+                raise ValueError("Node {} has more than one department label".format(node))
+            department_by_node[node] = department
+
+    if not edge_set or not department_by_node:
+        raise ValueError("The supplied SNAP dataset files appear to be empty or invalid")
+
+    return edge_set, department_by_node, raw_records, self_loops, duplicate_edges
+
+
+def top20_departments(edge_set, department_by_node):
+    """Rank departments by internal directed edges, descending, then ID ascending."""
+    internal_counts = {department: 0 for department in set(department_by_node.values())}
+    for source, target in edge_set:
+        source_department = department_by_node.get(source)
+        target_department = department_by_node.get(target)
+        if source_department is not None and source_department == target_department:
+            internal_counts[source_department] += 1
+    ranked = sorted(internal_counts.items(), key=lambda item: (-item[1], item[0]))
+    return [department for department, _ in ranked[:20]], internal_counts
+
+
+def induced_subgraph(edge_set, department_by_node, department):
+    """Return all labelled department members and their directed induced edges."""
+    members = {
+        node for node, node_department in department_by_node.items()
+        if node_department == department
+    }
+    induced_edges = {
+        (source, target) for source, target in edge_set
+        if source in members and target in members
+    }
+    if any(source not in members or target not in members for source, target in induced_edges):
+        raise AssertionError("Induced subgraph contains an external endpoint")
+    return members, induced_edges
+
+
+def code_of_ordering(present_edges, order):
+    """Encode one node ordering as a 6-bit integer."""
     code = 0
-    for (p, q), bit in EDGE_BIT.items():
-        if (order[p], order[q]) in present:
+    for directed_pair, bit in EDGE_BIT.items():
+        if (order[directed_pair[0]], order[directed_pair[1]]) in present_edges:
             code |= 1 << bit
     return code
 
 
-def canonical_code(present):
-    """Minimum 6-bit code over all 6 orderings (the orbit representative)."""
-    return min(code_of_ordering(present, order) for order in PERMS)
+def canonical_code(present_edges):
+    """Return the minimum 6-bit code over all six permutations of three nodes."""
+    return min(code_of_ordering(present_edges, order) for order in NODE_PERMUTATIONS)
 
 
-def triad_class(a, b, c, out):
-    """Return the class 1..13 of the triad on nodes a, b, c, or None if disconnected.
+def triad_class(a, b, c, out_neighbours):
+    """Return connected triad class 1..13, or None for a disconnected triad.
 
-    `out` maps node -> set of out-neighbours (the adjacency of G).
-    Steps: 64 labelled configurations -> canonical code (16 orbits) -> 13 connected classes.
+    ``out_neighbours`` maps each node to its directed out-neighbour set.  The
+    function encodes all six possible arcs, canonicalizes over all permutations,
+    then applies the exact assignment mapping.
     """
     nodes = (a, b, c)
+    if len(set(nodes)) != 3:
+        raise ValueError("triad_class requires three distinct nodes")
     present = set()
-    for i in range(3):
-        for j in range(3):
-            if i != j and nodes[j] in out.get(nodes[i], ()):
-                present.add((i, j))
-    code = canonical_code(present)
-    return CODE_TO_CLASS.get(code)  # None -> disconnected orbit
+    for source_index, source in enumerate(nodes):
+        targets = out_neighbours.get(source, ())
+        for target_index, target in enumerate(nodes):
+            if source_index != target_index and target in targets:
+                present.add((source_index, target_index))
+    return CODE_TO_CLASS.get(canonical_code(present))
 
 
-# ---------------------------------------------------------------------------
-# T1: load / clean / parameters
-# ---------------------------------------------------------------------------
-def _ssl_context():
-    """TLS context that also works on python.org macOS builds (no system certs)."""
-    try:
-        import certifi  # optional; installed alongside many packages
-        return ssl.create_default_context(cafile=certifi.where())
-    except ImportError:
-        return ssl.create_default_context()
-
-
-def download_if_missing(url, path):
-    """Download `url` to `path` unless it already exists. Exits with help on failure."""
-    if os.path.exists(path):
-        return
-    print(f"Downloading {url} ...")
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", suffix=".part")
-    try:
-        with os.fdopen(fd, "wb") as out, \
-                urllib.request.urlopen(url, context=_ssl_context(), timeout=60) as resp:
-            shutil.copyfileobj(resp, out)
-        os.replace(tmp, path)  # atomic on every platform; no half-written file is left behind
-    except (urllib.error.URLError, OSError, ssl.SSLError) as e:
-        if os.path.exists(tmp):
-            os.remove(tmp)
-        sys.exit(f"Could not download {url}\n  ({e})\n"
-                 f"Download it manually in a browser and save it as:\n  {path}")
-
-
-def load_graph(edges_path=EDGES_FILE, depts_path=DEPTS_FILE):
-    """Read SNAP files; drop self-loops and duplicate edges."""
-    raw = 0
-    edge_set = set()
-    with gzip.open(edges_path, "rt", encoding="utf-8") as f:
-        for line in f:
-            parts = line.split()
-            if len(parts) != 2:
-                continue
-            u, v = int(parts[0]), int(parts[1])
-            raw += 1
-            if u != v:
-                edge_set.add((u, v))
-    dept_of = {}
-    with gzip.open(depts_path, "rt", encoding="utf-8") as f:
-        for line in f:
-            parts = line.split()
-            if len(parts) == 2:
-                dept_of[int(parts[0])] = int(parts[1])
-    return edge_set, dept_of, raw
-
-
-def top20_departments(edge_set, dept_of):
-    """Rank departments by internal edges (largest first, ties -> smaller dept id)."""
-    internal = defaultdict(int)
-    for u, v in edge_set:
-        if u in dept_of and v in dept_of and dept_of[u] == dept_of[v]:
-            internal[dept_of[u]] += 1
-    # include departments with zero internal edges too (they can never be in top 20 here)
-    for d in set(dept_of.values()):
-        internal.setdefault(d, 0)
-    ranked = sorted(internal.items(), key=lambda kv: (-kv[1], kv[0]))
-    return [d for d, _ in ranked[:20]], dict(internal)
-
-
-def derive_parameters(R):
-    pairs = [(i, j) for i in range(20) for j in range(i + 1, 20)]  # lexicographic, 190 pairs
-    assert len(pairs) == 190
-    pair_no = R % 190
-    return {
-        "R": R,
-        "pair_number": pair_no,
-        "pair": pairs[pair_no],
-        "num_networks": 20 + (R % 31),
-        "attempts_factor": 5 + (R % 6),
-        "seed": R,
-    }
-
-
-# ---------------------------------------------------------------------------
-# T2: induced subgraph
-# ---------------------------------------------------------------------------
-def induced_subgraph(edge_set, dept_of, dept):
-    members = {n for n, d in dept_of.items() if d == dept}
-    edges = {(u, v) for (u, v) in edge_set if u in members and v in members}
-    return members, edges
-
-
-# ---------------------------------------------------------------------------
-# Adjacency helpers
-# ---------------------------------------------------------------------------
 def build_adjacency(edges):
-    out = defaultdict(set)
-    inn = defaultdict(set)
-    for u, v in edges:
-        out[u].add(v)
-        inn[v].add(u)
-    return out, inn
+    """Build directed out- and in-neighbour maps."""
+    out_neighbours = defaultdict(set)
+    in_neighbours = defaultdict(set)
+    for source, target in edges:
+        out_neighbours[source].add(target)
+        in_neighbours[target].add(source)
+    return out_neighbours, in_neighbours
 
 
-# ---------------------------------------------------------------------------
-# T4: triad census (no C(|V|,3) enumeration)
-# ---------------------------------------------------------------------------
 def triad_census(edges):
-    """Return [N1..N13]. Each connected 3-subset is counted exactly once.
+    """Count the 13 connected triad classes using neighbour-pair enumeration.
 
-    Every connected triple has a node adjacent to the other two. For each node v we
-    enumerate pairs of its neighbours (in or out) and collect the sorted triple in a set,
-    which removes duplicates produced by the other 'centres' of the same triple.
+    This is deliberately not an all-node-triples enumeration.  A connected
+    undirected three-node set has at least one node adjacent to both others.
+    Candidate sets are collected from pairs of in/out neighbours and deduplicated.
     """
-    out, inn = build_adjacency(edges)
-    nodes = set(out) | set(inn)
-    triples = set()
-    for v in nodes:
-        nbrs = sorted(out.get(v, set()) | inn.get(v, set()))
-        for a, b in itertools.combinations(nbrs, 2):
-            triples.add(tuple(sorted((v, a, b))))
+    out_neighbours, in_neighbours = build_adjacency(edges)
+    nodes = set(out_neighbours) | set(in_neighbours)
+    connected_triples = set()
+
+    for centre in nodes:
+        neighbours = out_neighbours.get(centre, set()) | in_neighbours.get(centre, set())
+        for first, second in itertools.combinations(sorted(neighbours), 2):
+            connected_triples.add(tuple(sorted((centre, first, second))))
+
     counts = [0] * 13
-    for a, b, c in triples:
-        k = triad_class(a, b, c, out)
-        assert k is not None, "a triple built from neighbour pairs must be connected"
-        counts[k - 1] += 1
+    for first, second, third in connected_triples:
+        class_number = triad_class(first, second, third, out_neighbours)
+        if class_number is None:
+            raise AssertionError("Neighbour-pair enumeration produced a disconnected triad")
+        counts[class_number - 1] += 1
     return counts
 
 
-# ---------------------------------------------------------------------------
-# T5: double-edge-swap randomisation
-# ---------------------------------------------------------------------------
-def degree_sequences(edges):
-    outd, ind = defaultdict(int), defaultdict(int)
-    for u, v in edges:
-        outd[u] += 1
-        ind[v] += 1
-    return dict(outd), dict(ind)
+def degree_sequences(edges, nodes=None):
+    """Return (out_degree, in_degree) dictionaries, optionally including isolates."""
+    all_nodes = set(nodes or ())
+    for source, target in edges:
+        all_nodes.add(source)
+        all_nodes.add(target)
+    out_degree = {node: 0 for node in all_nodes}
+    in_degree = {node: 0 for node in all_nodes}
+    for source, target in edges:
+        out_degree[source] += 1
+        in_degree[target] += 1
+    return out_degree, in_degree
 
 
-def randomize(edges, attempts, seed):
-    """Return a randomised copy of `edges` after `attempts` swap attempts.
+def randomize(edges, attempts, seed, nodes=None):
+    """Return a randomized copy using the assignment's directed double-edge swap.
 
-    One attempt: pick edges (a,b),(c,d) uniformly from the current edge list and
-    replace them with (a,d),(c,b). Reject (no change) if a==d, c==b, (a,d) in E or
-    (c,b) in E. Rejected attempts still count. `seed` may be an int or a random.Random.
-    The two edges are drawn as two distinct list positions.
+    Each attempt samples two distinct positions from the current edge list.  It
+    proposes (a,d) and (c,b), rejecting self-loops or either proposed edge if it
+    already exists in the current graph.  Rejected attempts consume an attempt.
+    Sorting the initial edge list makes seeded output reproducible across Python
+    processes (set iteration order is otherwise not stable across hash seeds).
     """
+    if not isinstance(attempts, int) or attempts < 0:
+        raise ValueError("attempts must be a non-negative integer")
+
+    # Materialize once so callers may safely provide any iterable of edges.
+    edge_list = sorted(list(edges))
+    original_edge_count = len(edge_list)
+    if len(edge_list) != len(set(edge_list)):
+        raise ValueError("randomize expects a simple graph with no duplicate edges")
+    if any(source == target for source, target in edge_list):
+        raise ValueError("randomize expects a graph without self-loops")
+
     rng = seed if isinstance(seed, random.Random) else random.Random(seed)
-    edge_list = list(edges)
     edge_set = set(edge_list)
-    m = len(edge_list)
-    orig_out, orig_in = degree_sequences(edge_list)
+    edge_count = len(edge_list)
+    original_out, original_in = degree_sequences(edge_list, nodes)
 
-    if m >= 2:
-        for _ in range(attempts):
-            i = rng.randrange(m)
-            j = rng.randrange(m - 1)
-            if j >= i:
-                j += 1  # uniform over positions != i
-            a, b = edge_list[i]
-            c, d = edge_list[j]
-            if a == d or c == b:
-                continue
-            if (a, d) in edge_set or (c, b) in edge_set:
-                continue
-            edge_set.discard((a, b))
-            edge_set.discard((c, d))
-            edge_set.add((a, d))
-            edge_set.add((c, b))
-            edge_list[i] = (a, d)
-            edge_list[j] = (c, b)
+    for _ in range(attempts):
+        if edge_count < 2:
+            continue
+        first_index = rng.randrange(edge_count)
+        second_index = rng.randrange(edge_count - 1)
+        if second_index >= first_index:
+            second_index += 1
 
-    new_out, new_in = degree_sequences(edge_list)
-    assert len(edge_set) == len(edge_list) == len(edges), "graph must stay simple, same size"
-    assert new_out == orig_out, "out-degrees changed!"
-    assert new_in == orig_in, "in-degrees changed!"
-    assert all(u != v for u, v in edge_list), "self-loop introduced!"
-    return edge_list
+        a, b = edge_list[first_index]
+        c, d = edge_list[second_index]
+        proposed_first = (a, d)
+        proposed_second = (c, b)
 
+        if a == d or c == b:
+            continue
+        if proposed_first in edge_set or proposed_second in edge_set:
+            continue
 
-# ---------------------------------------------------------------------------
-# T6: Z-scores
-# ---------------------------------------------------------------------------
-def z_scores(real_counts, random_counts):
-    """random_counts: list of 13-vectors (one per random graph). Population std."""
-    z, mu, sd = [], [], []
-    for k in range(13):
-        sample = [rc[k] for rc in random_counts]
-        m = statistics.fmean(sample)
-        s = statistics.pstdev(sample)
-        mu.append(m)
-        sd.append(s)
-        z.append(0.0 if s == 0 else (real_counts[k] - m) / s)
-    return z, mu, sd
+        # The two selected edges are distinct and known to exist.
+        edge_set.remove((a, b))
+        edge_set.remove((c, d))
+        edge_set.add(proposed_first)
+        edge_set.add(proposed_second)
+        edge_list[first_index] = proposed_first
+        edge_list[second_index] = proposed_second
+
+    randomized_edges = sorted(edge_list)
+    randomized_out, randomized_in = degree_sequences(randomized_edges, nodes)
+
+    assert len(edge_set) == len(randomized_edges) == original_edge_count
+    assert len(set(randomized_edges)) == len(randomized_edges)
+    assert all(source != target for source, target in randomized_edges)
+    assert randomized_out == original_out, "Out-degree sequence changed during randomization"
+    assert randomized_in == original_in, "In-degree sequence changed during randomization"
+    return randomized_edges
 
 
-def run_department(edge_set, dept_of, dept, params, rng, label):
-    members, edges = induced_subgraph(edge_set, dept_of, dept)
-    print(f"\n[{label}] department {dept}: {len(members)} nodes, {len(edges)} edges")
-    real = triad_census(edges)
-    attempts = params["attempts_factor"] * len(edges)
-    rand_counts = []
-    for r in range(params["num_networks"]):
-        g = randomize(edges, attempts, rng)  # starts from the ORIGINAL edges each time
-        rand_counts.append(triad_census(g))
-        if (r + 1) % 10 == 0 or r + 1 == params["num_networks"]:
-            print(f"   random networks done: {r + 1}/{params['num_networks']}")
-    z, mu, sd = z_scores(real, rand_counts)
-    return {"dept": dept, "nodes": len(members), "edges": len(edges),
-            "real": real, "mu": mu, "sd": sd, "z": z}
+def z_scores(real_counts, randomized_counts):
+    """Return per-class (z, mean, population std) arrays for 13 triad classes."""
+    if len(real_counts) != 13 or any(len(row) != 13 for row in randomized_counts):
+        raise ValueError("real and randomized triad censuses must each contain 13 classes")
+    if not randomized_counts:
+        raise ValueError("at least one randomized census is required")
+
+    z_values, means, population_stds = [], [], []
+    for class_index in range(13):
+        values = [row[class_index] for row in randomized_counts]
+        mean_value = statistics.fmean(values)
+        std_value = statistics.pstdev(values)
+        means.append(mean_value)
+        population_stds.append(std_value)
+        z_values.append(0.0 if std_value == 0 else (real_counts[class_index] - mean_value) / std_value)
+    return z_values, means, population_stds
 
 
-# ---------------------------------------------------------------------------
-# T7: chart
-# ---------------------------------------------------------------------------
-def plot_z(resA, resB, R, path):
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
-    x = list(range(1, 14))
-    w = 0.38
-    fig, ax = plt.subplots(figsize=(11, 5.5))
-    ax.bar([i - w / 2 for i in x], resA["z"], w, label=f"Dept A = {resA['dept']}")
-    ax.bar([i + w / 2 for i in x], resB["z"], w, label=f"Dept B = {resB['dept']}")
-    ax.axhline(2, linestyle="--", color="black", linewidth=1)
-    ax.axhline(-2, linestyle="--", color="black", linewidth=1)
-    ax.axhline(0, color="grey", linewidth=0.6)
-    ax.set_xticks(x)
-    ax.set_xlabel("Triad class")
-    ax.set_ylabel("Z-score")
-    ax.set_title(f"Triad-class Z-scores, Dept {resA['dept']} vs Dept {resB['dept']} (R = {R})")
-    ax.legend()
-    fig.tight_layout()
-    fig.savefig(path, dpi=160)
-    print(f"Saved chart -> {path}")
+def classify_z_score(z_value):
+    """Apply the strict assignment thresholds to one Z-score."""
+    if z_value > 2:
+        return "Motif"
+    if z_value < -2:
+        return "Anti-motif"
+    return "Neither"
 
 
-# ---------------------------------------------------------------------------
-# Cross-check against networkx (allowed ONLY to verify T4; class order differs)
-# ---------------------------------------------------------------------------
-def verify_with_networkx(edges, counts):
-    try:
-        import networkx as nx
-    except ImportError:
-        print("networkx not installed; skipping cross-check.")
-        return None
-    # Map each of our 13 classes to networkx's triad name via a representative graph.
-    inv_bit = {bit: e for e, bit in EDGE_BIT.items()}
-    class_to_name = {}
-    for k, code in enumerate(CONNECTED_CODES, start=1):
-        g = nx.DiGraph()
-        g.add_nodes_from(range(3))
-        for bit in range(6):
-            if code >> bit & 1:
-                g.add_edge(*inv_bit[bit])
-        class_to_name[k] = nx.triad_type(g)
-    G = nx.DiGraph()
-    G.add_edges_from(edges)
-    census = nx.triadic_census(G)
-    ok = all(census[class_to_name[k]] == counts[k - 1] for k in range(1, 14))
-    print("nx.triadic_census cross-check:", "PASS" if ok else "FAIL")
-    return ok
+def run_department(edge_set, department_by_node, department, parameters, rng, label):
+    """Run real and randomized triad censuses for one selected department."""
+    members, induced_edges = induced_subgraph(edge_set, department_by_node, department)
+    expected_members = {node for node, value in department_by_node.items() if value == department}
+    assert members == expected_members
+    assert all(source in members and target in members for source, target in induced_edges)
 
+    print("\n[{}] Department {}: {} nodes, {} internal directed edges".format(
+        label, department, len(members), len(induced_edges)
+    ))
+    real_counts = triad_census(induced_edges)
+    swap_attempts = parameters["swap_factor"] * len(induced_edges)
+    randomized_counts = []
 
-# ---------------------------------------------------------------------------
-# main
-# ---------------------------------------------------------------------------
-def main():
-    # Windows consoles may use a legacy code page; never crash on printing.
-    for stream in (sys.stdout, sys.stderr):
-        if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8", errors="replace")
-    ap = argparse.ArgumentParser()
-    g = ap.add_mutually_exclusive_group(required=True)
-    g.add_argument("--R", type=int, help="group number R")
-    g.add_argument("--digits", nargs="+", help="last-4-digit part of each member's roll number")
-    ap.add_argument("--networks", type=int, help="override #random networks (smoke test only)")
-    ap.add_argument("--attempts-factor", type=int, help="override swap factor (smoke test only)")
-    ap.add_argument("--out", default=os.path.join(BASE_DIR, "zscores.png"),
-                    help="chart file (default: zscores.png next to this script)")
-    ap.add_argument("--no-verify", action="store_true", help="skip networkx cross-check")
-    args = ap.parse_args()
+    # Every call receives the same immutable original induced-edge set.
+    original_edges = frozenset(induced_edges)
+    for run_number in range(parameters["num_random_networks"]):
+        randomized_edges = randomize(
+            original_edges, swap_attempts, rng, nodes=members
+        )
+        randomized_counts.append(triad_census(randomized_edges))
+        if (run_number + 1) % 10 == 0 or run_number + 1 == parameters["num_random_networks"]:
+            print("  Random networks: {}/{}".format(
+                run_number + 1, parameters["num_random_networks"]
+            ))
 
-    R = args.R if args.R is not None else sum(int(d) for d in args.digits)
+    z_values, means, standard_deviations = z_scores(real_counts, randomized_counts)
+    if len(randomized_counts) != parameters["num_random_networks"]:
+        raise AssertionError("The number of randomized networks does not match the assignment")
 
-    # --- T1 ---
-    download_if_missing(EDGES_URL, EDGES_FILE)
-    download_if_missing(DEPTS_URL, DEPTS_FILE)
-    edge_set, dept_of, raw = load_graph()
-    nodes = {n for e in edge_set for n in e}
-    print(f"Raw edge lines: {raw}; after removing self-loops/duplicates: {len(edge_set)} edges, "
-          f"{len(nodes)} non-isolated nodes, {len(set(dept_of.values()))} departments")
-
-    top20, internal = top20_departments(edge_set, dept_of)
-    params = derive_parameters(R)
-    if args.networks:
-        params["num_networks"] = args.networks
-    if args.attempts_factor:
-        params["attempts_factor"] = args.attempts_factor
-    i, j = params["pair"]
-    deptA, deptB = top20[i], top20[j]
-
-    print("\n=== PARAMETERS ===")
-    print(f"R                      = {R}")
-    print(f"Pair number (R mod 190)= {params['pair_number']} -> (i, j) = ({i}, {j})")
-    print(f"Department A           = top20[{i}] = {deptA}  ({internal[deptA]} internal edges)")
-    print(f"Department B           = top20[{j}] = {deptB}  ({internal[deptB]} internal edges)")
-    print(f"Random networks        = {params['num_networks']}")
-    print(f"Swap attempts / network= {params['attempts_factor']} x (#edges)")
-    print(f"Seed                   = {params['seed']}")
-    print("Top-20 (dept: internal edges):", [(d, internal[d]) for d in top20])
-
-    # --- T3 hand example (printed so it can be shown in the video) ---
-    demo_out = {0: {1, 2}, 1: set(), 2: set()}
-    print("\nT3 example: edges 0->1, 0->2 -> class", triad_class(0, 1, 2, demo_out),
-          "(code 3 -> class 1)")
-
-    # --- T2, T4-T6 ---
-    rng = random.Random(params["seed"])  # one generator seeded with R for the whole run
-    resA = run_department(edge_set, dept_of, deptA, params, rng, "A")
-    resB = run_department(edge_set, dept_of, deptB, params, rng, "B")
-
-    if not args.no_verify:
-        for res in (resA, resB):
-            _, edges = induced_subgraph(edge_set, dept_of, res["dept"])
-            verify_with_networkx(edges, res["real"])
-
-    print("\n=== T4: real counts ===")
-    print(f"{'Class':>5} {'Dept '+str(deptA):>10} {'Dept '+str(deptB):>10}")
-    for k in range(13):
-        print(f"{k+1:>5} {resA['real'][k]:>10} {resB['real'][k]:>10}")
-
-    print("\n=== T6: Z-scores (motif: Z>2, anti-motif: Z<-2) ===")
-    print(f"{'Class':>5} {'Z(A)':>9} {'Z(B)':>9}  A-flag  B-flag")
-    flag = lambda z: "motif" if z > 2 else ("anti" if z < -2 else "-")
-    for k in range(13):
-        print(f"{k+1:>5} {resA['z'][k]:>9.2f} {resB['z'][k]:>9.2f}  {flag(resA['z'][k]):>6}  {flag(resB['z'][k]):>6}")
-
-    plot_z(resA, resB, R, args.out)
-
-
-if __name__ == "__main__":
-    main()
+    return {
+        "label": label,
+        "department_id": department,
+        "node_count": len(members),
+        "edge_count": len(induced_edges),
+        "num_random_networks": len(randomized_counts),
+        "swap_attempts_per_network": swap_attempts,
+        "real_counts": real_counts,
+        "randomized_counts": randomized_counts,
+        "random_means": means,
+        "population_stds": standard_deviations,
+        "z_scores": z_values,
+        "classifications": [classify_z_score(value) for value in z_values],
+    }

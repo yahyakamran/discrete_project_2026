@@ -1,0 +1,7 @@
+CS1005 Fall 2026 — computed project parameters
+Group: Muhammad Yahya Kamran / Muhammad Abdullah | Section B
+R=888 | pair index=128 | top20 indices=(8, 13) | networks=40 | swap factor=5 | seed=888
+Raw edge records=25571 | removed self-loops=642 | removed duplicates=0 | clean edges=24929 | labelled nodes=1005
+Top-20 (department_id, internal_edges): [(14, 1506), (4, 1167), (7, 679), (21, 601), (1, 502), (10, 472), (17, 441), (0, 426), (15, 357), (11, 339), (19, 306), (13, 279), (16, 236), (36, 208), (5, 147), (9, 146), (8, 134), (22, 118), (37, 99), (20, 70)]
+Department A: ID=15, nodes=55, internal edges=357, swap attempts/network=1785
+Department B: ID=36, nodes=22, internal edges=208, swap attempts/network=1040
