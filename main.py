@@ -1,4 +1,19 @@
-"""Run the complete CS1005 Fall 2026 network-motif analysis."""
+"""Run the complete CS1005 Fall 2026 network-motif analysis.
+
+GROUP PARAMETERS (CS1005, Section B)
+  Members: Muhammad Yahya Kamran (25K-0874), Muhammad Abdullah (25I-0014)
+  R = 874 + 14 = 888
+  Pair index = R mod 190 = 128
+  Selected top-20 positions = (8, 13) [zero-based positions, not department IDs]
+  Randomized networks = 20 + (R mod 31) = 40 per department
+  Swap attempts per randomized network = (5 + (R mod 6)) x original edge count
+                                           = 5 x original edge count
+  Random seed = R = 888
+
+The authoritative calculations and assertions live in config.py. This
+module-level summary is included to satisfy the requirement to state R and
+its derived parameters at the top of the main code file.
+"""
 
 import argparse
 import csv

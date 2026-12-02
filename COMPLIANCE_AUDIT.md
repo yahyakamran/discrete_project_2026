@@ -1,40 +1,66 @@
-# CS1005 project compliance audit
+# CS1005 project compliance and verification audit
 
-This is a source-package audit based on the uploaded ZIP and the assignment requirements provided by the group. The original archive did not include the SNAP data files or a `.git` directory. Runtime DNS/network access to the SNAP host was unavailable in this session, so dataset-dependent results and the real-data full run are pending. No department IDs or motif statistics are fabricated.
+**Audit target:** this cleaned source package, rebuilt from the user-supplied `discrete_project_2026V1.zip`.
 
-| Requirement | Description | Relevant files | Verification performed | Status | Remaining action |
-|---|---|---|---|---|---|
-| Repository | Inspect the uploaded source and existing artefacts | Original ZIP; `README.md`; `motifs.py`; `requirements.txt`; `.gitignore` | Original archive contained `motifs.py`, `README.md`, `requirements.txt`, `.gitignore`, and an old `zscores.png`; no tests/config/entry point/data/`.git` directory | Partial | Git history and authorship cannot be checked without repository metadata or connected GitHub access |
-| T1 | Load directed graph; remove loops/duplicates; rank departments by internal edges and tie-break by ID | `motifs.py`; `main.py`; `tests/test_motifs.py` | Parser fixture checks duplicate/loop handling and direction; department sort tested; data-driven pipeline not run on SNAP | Implemented; real-data verification pending | Run with the two official files in `data/` |
-| T2 | Build induced subgraphs and retain isolates; exclude external endpoints | `motifs.py`; `tests/test_motifs.py`; `tests/test_pipeline.py` | Unit fixture verifies induced members and edge endpoints; synthetic full-pipeline fixture verifies department graph construction | Implemented; SNAP verification pending | Confirm actual department node/edge counts on SNAP |
-| T3 | Canonicalize all six permutations and classify the 13 prescribed connected codes | `motifs.py`; `tests/test_motifs.py` | All 13 canonical codes and all six label permutations per class tested; disconnected patterns return `None` | Pass in unit tests | No code action; disclose source provenance per course policy |
-| T4 | Count connected triads via neighbour-pair enumeration; deduplicate each connected triple; do not enumerate all triples in production | `motifs.py`; `tests/test_motifs.py` | Every canonical class tested; multiple-centre triple test; neighbour-pair result compared with a brute-force oracle on tiny test graphs | Pass in unit tests | Run census on the actual SNAP department graphs |
-| T5 | Generate exactly 40 random networks per department; 5 × original edges attempts; seed 888; restart from original; preserve simple graph and degrees | `config.py`; `motifs.py`; `main.py`; `tests/test_motifs.py`; `tests/test_pipeline.py` | Randomizer checks graph simplicity and exact in/out degrees; dedicated test verifies 40 calls all receive the unchanged original graph and each uses 5 × edge-count attempts; integration test verifies 40 per department on synthetic data | Pass in synthetic/unit tests | Execute the same experiment with actual SNAP department graphs |
-| T6 | Compute class-wise mean, population SD, Z-score, zero-SD rule, and strict thresholds | `motifs.py`; `main.py`; `tests/test_motifs.py` | Population SD, Z-score, zero-SD behavior, and strict ±2 boundaries tested | Pass in unit tests | Produce actual results from SNAP |
-| T7 | Grouped bars for classes 1–13; ±2 dashed thresholds; title includes R=888 and actual department IDs | `main.py`; `tests/test_pipeline.py` | Synthetic end-to-end test verified PNG generation; chart code supplies two series, thresholds, labels, legend, and dynamic IDs in title | Implemented; real-results chart pending | Inspect `outputs/zscores.png` generated from SNAP data |
-| T8 | Compare departments using computed motifs/anti-motifs and discuss directed/reciprocal communication | `main.py`; generated-results block in `README.md` | Reporting code derives class lists and Z-scores from computed results, and explicitly reports classes 8 and 13 | Implemented as a data-driven report; real-data interpretation pending | Review the generated interpretation after SNAP run |
-| Configuration | Exact group identities, Section B, R=888, pair index 128, positions (8,13), 40 networks, factor 5, seed 888 | `config.py`; `tests/test_config.py` | Assertions and unit tests check each derived value and confirm pair positions are indices, not department IDs | Pass | None |
-| Documentation | Methods, worked example, setup, architecture, results placeholders, and contributions | `README.md`; `PROVENANCE.md`; `COMPLIANCE_AUDIT.md` | Reviewed against the supplied checklist; actual results and contribution statements are explicitly left pending | Partial pending real run/member input | Run analysis and enter honest contributions for both members |
-| Tests | Algorithm and pipeline validation | `tests/` | `python -m pytest -q`: **28 passed, 109 subtests passed**. `python -m unittest discover -s tests -v`: **28 tests passed**. The end-to-end test uses synthetic test data only. | Pass for unit/synthetic checks | Re-run on the target machine after adding SNAP files |
-| Submission | Dataset, final outputs, recorded presentation, ZIP/GitHub commit match, links and hash | Manual course submission | This package deliberately excludes dataset files and does not push to GitHub or create external submission artefacts | Not completed | Complete the manual tasks listed in `README.md` |
+**Important limitation:** the original assignment PDF was not included with this upload. Requirement descriptions below reflect the project team's supplied issue list and the requirements described in the existing project documentation. Exact wording and all rubric clauses have not been independently checked against the PDF.
 
-## Bugs and corrections found during this repair
+## Verification performed for this package
 
-- The initial project ZIP had only a single script, an old README, an old `zscores.png`, and requirements; it lacked a dedicated configuration module, entry point, and automated tests.
-- The old script and README were labelled as an instructor benchmark/reference implementation, instructed readers not to copy it as a submission, and contained worked R=6691 material. The current README/configuration uses R=888; the old chart is excluded from the code package. See `PROVENANCE.md` for the unresolved source-use issue.
-- During an actual synthetic end-to-end pipeline run, an inconsistent parameter key (`num_networks` in `main.py` versus `num_random_networks` in `motifs.py`) prevented execution. This was corrected, and the integration test now covers the complete pipeline.
-- Randomization was hardened to accept one-shot edge iterables without trying to call `len()` on the exhausted input.
-- The CLI now reports missing dataset or download errors in a short actionable message rather than dumping an implementation traceback.
-- The generated department comparison now uses actual motif-class counts and summed excess above the +2 threshold, and reports computed status/Z-scores for reciprocal-centre class 8 and fully reciprocal class 13.
+| Area | Evidence / result | Status |
+|---|---|---|
+| Group parameters | `R=888`; pair index `128`; top-20 positions `(8, 13)`; 40 randomized networks per department; 5 × original edges swap attempts; seed `888` | Verified from `config.py` and runtime output |
+| Dataset availability | Both official SNAP `.txt.gz` files are included in `data/` | Present |
+| Real-data pipeline | `python main.py --no-download` completed successfully using the included files | Pass |
+| Selected departments | Department A = 15 (55 nodes, 357 internal directed edges); Department B = 36 (22 nodes, 208 internal directed edges) | Runtime verified |
+| Randomization | Runtime completed 40/40 randomized networks for each selected department | Runtime verified |
+| Generated outputs | `outputs/triad_counts.csv`, `outputs/zscores.csv`, `outputs/department_parameters.txt`, and `outputs/zscores.png` regenerated by the real-data run | Present |
+| Unit/integration tests | `python -m unittest discover -s tests -v`: 28 tests passed | Pass |
+| Matplotlib | Installed in the verification environment; chart generation succeeded | Pass |
+| `main.py` parameter summary | Opening module docstring states R and all derived parameters; `config.py` remains the authoritative calculation source | Updated |
+| README result narrative | Removed stale claim that no real results are available; documented that dataset files are included and results were regenerated | Updated |
+| README checklist | Now distinguishes completed local verification from outstanding external submission tasks | Updated |
+| Git metadata | The uploaded archive contained `.git`; this distributable ZIP omits repository internals and virtual environments | Intentionally excluded |
 
-## Verification limits
+## Real-data run summary
 
-- `python -m pytest -q`: **28 passed, 109 subtests passed**.
-- `python -m unittest discover -s tests -v`: **28 tests passed**.
-- A temporary synthetic-dataset integration test completed both department pipelines with 40 randomized networks each and generated CSV, parameter log, and PNG files in a temporary directory. These synthetic results are not assignment results and are not included in the package.
-- The real-data run has **not** been performed. The SNAP `.txt.gz` files were absent and could not be downloaded because DNS/network access was unavailable. Consequently the actual selected department IDs, counts, Z-scores, final chart, and communication comparison remain unverified until you run with the official data.
-- The old archive did not include `.git` metadata; commit authorship/history is unknown and was not guessed.
+The completed run reported:
 
-## Academic-integrity issue requiring your decision
+- Raw directed edge records: 25,571
+- Removed self-loops: 642
+- Removed duplicate directed edges: 0
+- Clean directed edges: 24,929
+- Labelled nodes: 1,005
+- Department A: ID 15, 55 nodes, 357 internal directed edges
+- Department B: ID 36, 22 nodes, 208 internal directed edges
+- Randomized networks: 40 for each department
 
-The uploaded starting implementation explicitly described itself as an instructor benchmark/reference solution and said not to copy it as a submission. This package retains that disclosure in `PROVENANCE.md`. Confirm with the instructor/course policy whether reuse is permitted and what acknowledgement or reimplementation is required. Do not remove this disclosure to disguise code provenance.
+The full class counts and Z-scores are recorded in `outputs/triad_counts.csv` and `outputs/zscores.csv`, and summarized in the generated-results section of `README.md`.
+
+## Outstanding academic-integrity issue — must be resolved before submission
+
+The supplied source explicitly identifies the original `motifs.py` as an instructor benchmark/reference implementation and says not to copy it as a submission. The current `motifs.py` retains/refactors algorithmic material from that starting file, and `PROVENANCE.md` discloses this.
+
+This package **does not certify that the current core algorithms meet an independent-authorship requirement**. If the assignment requires students to write `triad_class`, `triad_census`, `randomize`, and `z_scores` themselves, the current code must be independently reimplemented in accordance with the course rules, then the tests and real-data run must be repeated. Do not delete the provenance disclosure to disguise reuse. The assignment PDF and instructor policy are needed to determine what reuse, acknowledgement, or reimplementation is permitted.
+
+## Outstanding member-specific documentation
+
+The contributions table in `README.md` intentionally remains incomplete because the ZIP does not establish which member performed which work. Each member must supply and confirm their own truthful contribution statement. Do not invent contributions.
+
+## Outstanding external submission steps
+
+This package does not create a presentation, push a commit, submit a repository link, or submit a course portal entry. Complete those steps only after the academic-integrity question and contribution statements are resolved.
+
+## Reproducibility commands
+
+From the project root:
+
+```bash
+python -m unittest discover -s tests -v
+python main.py --no-download
+```
+
+Install the chart dependency first if needed:
+
+```bash
+python -m pip install -r requirements.txt
+```
